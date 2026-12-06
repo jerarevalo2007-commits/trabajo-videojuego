@@ -1,0 +1,1063 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mini Basketball 2P</title>
+<link rel="stylesheet" href="estilos.css">
+</head>
+
+<body>
+
+<h1>MINI BASKETBALL 2P</h1>
+
+<div class="game-container">
+
+    <div class="game-area">
+
+        <div class="info">
+            <span class="score-blue">
+                AZUL: <span id="score1">0</span>
+            </span>
+
+            <span>
+                TIEMPO: <span id="time">90</span>s
+            </span>
+
+            <span class="score-red">
+                ROJO: <span id="score2">0</span>
+            </span>
+        </div>
+
+        <canvas id="game" width="900" height="500"></canvas>
+
+        <button onclick="restart()">REINICIAR PARTIDA</button>
+
+    </div>
+
+    <aside class="controls">
+
+        <h2>CONTROLES</h2>
+
+        <div class="player-control blue">
+            <h3>🔵 JUGADOR 1</h3>
+
+            <div class="control-item">
+                <span>Arriba</span>
+                <kbd>W</kbd>
+            </div>
+
+            <div class="control-item">
+                <span>Abajo</span>
+                <kbd>S</kbd>
+            </div>
+
+            <div class="control-item">
+                <span>Izquierda</span>
+                <kbd>A</kbd>
+            </div>
+
+            <div class="control-item">
+                <span>Derecha</span>
+                <kbd>D</kbd>
+            </div>
+
+            <div class="control-item">
+                <span>Sprint</span>
+                <kbd>E</kbd>
+            </div>
+
+            <div class="control-item">
+                <span>Agarrar / Robar</span>
+                <kbd>Q</kbd>
+            </div>
+
+            <div class="control-item">
+                <span>Lanzar / Pase</span>
+                <kbd>ESPACIO</kbd>
+            </div>
+
+            <div class="control-item">
+                <span>TIRO POTENTE</span>
+                <kbd>F</kbd>
+            </div>
+        </div>
+
+        <div class="player-control red">
+            <h3>🔴 JUGADOR 2</h3>
+
+            <div class="control-item">
+                <span>Movimiento</span>
+                <kbd>↑ ↓ ← →</kbd>
+            </div>
+
+            <div class="control-item">
+                <span>Sprint</span>
+                <kbd>K</kbd>
+            </div>
+
+            <div class="control-item">
+                <span>Agarrar / Robar</span>
+                <kbd>M</kbd>
+            </div>
+
+            <div class="control-item">
+                <span>Lanzar / Pase</span>
+                <kbd>ENTER</kbd>
+            </div>
+
+            <div class="control-item">
+                <span>TIRO POTENTE</span>
+                <kbd>SHIFT</kbd>
+            </div>
+        </div>
+
+        <p class="hint">
+            ¡Agarra el balón y corre hacia el aro! Pulsa agarrar cerca del rival para intentar robarlo.
+        </p>
+
+    </aside>
+
+</div>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+const W = canvas.width;
+const H = canvas.height;
+
+const keys = {};
+
+let score1 = 0;
+let score2 = 0;
+let time = 90;
+let gameOver = false;
+let scoreCooldown = 0;
+let lastShotFromThree = false;
+let animClock = 0;
+let crowdHypeTimer = 0;
+
+// --- EFECTOS DE SONIDO (WEB AUDIO API) ---
+let audioCtx = null;
+
+function ensureAudio() {
+    if (!audioCtx) {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (AudioContextClass) {
+            audioCtx = new AudioContextClass();
+        }
+    }
+    if (audioCtx && audioCtx.state === "suspended") {
+        audioCtx.resume();
+    }
+}
+
+function playSound(type) {
+    ensureAudio();
+    if (!audioCtx) return;
+
+    const now = audioCtx.currentTime;
+
+    if (type === "bounce") {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(165, now);
+        osc.frequency.exponentialRampToValueAtTime(65, now + 0.09);
+
+        gain.gain.setValueAtTime(0.18, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + 0.09);
+    } else if (type === "grab") {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(220, now);
+        osc.frequency.exponentialRampToValueAtTime(340, now + 0.07);
+
+        gain.gain.setValueAtTime(0.16, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + 0.07);
+    } else if (type === "steal") {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(360, now);
+        osc.frequency.exponentialRampToValueAtTime(680, now + 0.11);
+
+        gain.gain.setValueAtTime(0.2, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + 0.11);
+    } else if (type === "failSteal") {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(190, now);
+        osc.frequency.exponentialRampToValueAtTime(110, now + 0.08);
+
+        gain.gain.setValueAtTime(0.12, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + 0.08);
+    } else if (type === "shoot" || type === "strongShoot") {
+        const isStrong = type === "strongShoot";
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = isStrong ? "sawtooth" : "triangle";
+        osc.frequency.setValueAtTime(isStrong ? 240 : 300, now);
+        osc.frequency.exponentialRampToValueAtTime(isStrong ? 620 : 520, now + 0.14);
+
+        gain.gain.setValueAtTime(isStrong ? 0.22 : 0.16, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + 0.15);
+    } else if (type === "score" || type === "three") {
+        const notes = type === "three" ? [523.25, 659.25, 783.99, 1046.5] : [523.25, 659.25, 783.99];
+        notes.forEach((freq, idx) => {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = "triangle";
+            const start = now + idx * 0.07;
+            osc.frequency.setValueAtTime(freq, start);
+
+            gain.gain.setValueAtTime(0.18, start);
+            gain.gain.exponentialRampToValueAtTime(0.001, start + 0.18);
+
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start(start);
+            osc.stop(start + 0.18);
+        });
+    } else if (type === "buzzer") {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(140, now);
+        osc.frequency.linearRampToValueAtTime(115, now + 0.55);
+
+        gain.gain.setValueAtTime(0.2, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + 0.55);
+    }
+}
+
+// --- GRADAS Y PÚBLICO ANIMADO ---
+const crowdColors = ["#f87171", "#60a5fa", "#facc15", "#34d399", "#c084fc", "#fb923c", "#f472b6"];
+const spectators = [];
+
+function initCrowd() {
+    spectators.length = 0;
+    for (let x = 36; x <= W - 36; x += 24) {
+        spectators.push({
+            x,
+            y: 16,
+            color: crowdColors[Math.floor(Math.random() * crowdColors.length)],
+            phase: Math.random() * Math.PI * 2,
+            speed: 0.07 + Math.random() * 0.05
+        });
+    }
+    for (let x = 36; x <= W - 36; x += 24) {
+        spectators.push({
+            x,
+            y: H - 14,
+            color: crowdColors[Math.floor(Math.random() * crowdColors.length)],
+            phase: Math.random() * Math.PI * 2,
+            speed: 0.07 + Math.random() * 0.05
+        });
+    }
+}
+
+function drawCrowd() {
+    ctx.fillStyle = "#141e2e";
+    ctx.fillRect(0, 0, W, 28);
+    ctx.fillRect(0, H - 28, W, 28);
+
+    ctx.strokeStyle = "#2b3d59";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(0, 0, W, 28);
+    ctx.strokeRect(0, H - 28, W, 28);
+
+    const hypeMult = crowdHypeTimer > 0 ? 2.2 : 1;
+    const bounceAmp = gameOver ? 1.5 : (crowdHypeTimer > 0 ? 5.5 : 3.2);
+
+    for (const s of spectators) {
+        const wave = Math.sin(animClock * s.speed * hypeMult + s.phase);
+        const offsetY = wave * bounceAmp;
+
+        ctx.fillStyle = s.color;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y + 4 + offsetY, 7.5, Math.PI, 0);
+        ctx.fill();
+
+        ctx.fillStyle = "#fde68a";
+        ctx.beginPath();
+        ctx.arc(s.x, s.y - 2 + offsetY, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+    }
+}
+
+// --- CARTEL DE ANOTACIÓN ---
+const banner = {
+    active: false,
+    title: "",
+    subtitle: "",
+    color: "#fbbf24",
+    timer: 0,
+    maxTimer: 75
+};
+
+const hoopSize = 96;
+const leftHoop = { x: 62, y: H / 2, radius: hoopSize / 2 };
+const rightHoop = { x: W - 62, y: H / 2, radius: hoopSize / 2 };
+
+const player1 = {
+    name: "JUGADOR 1",
+    x: 195, y: 250,
+    vx: 0, vy: 0,
+    radius: 21,
+    color: "#38bdf8",
+    jerseyDark: "#0284c7",
+    accel: 1.05,
+    maxSpeed: 5.4,
+    sprintMult: 1.45,
+    stamina: 100,
+    maxStamina: 100,
+    damping: 0.76,
+    targetHoop: rightHoop,
+    kickCooldown: 0,
+    grabCooldown: 0
+};
+
+const player2 = {
+    name: "JUGADOR 2",
+    x: 705, y: 250,
+    vx: 0, vy: 0,
+    radius: 21,
+    color: "#fb7185",
+    jerseyDark: "#e11d48",
+    accel: 1.05,
+    maxSpeed: 5.4,
+    sprintMult: 1.45,
+    stamina: 100,
+    maxStamina: 100,
+    damping: 0.76,
+    targetHoop: leftHoop,
+    kickCooldown: 0,
+    grabCooldown: 0
+};
+
+const ball = {
+    x: 450,
+    y: 250,
+    vx: 0,
+    vy: 0,
+    radius: 17,
+    lastTouch: null,
+    holder: null
+};
+
+document.addEventListener("keydown", e => {
+    const key = e.key.toLowerCase();
+
+    if ([" ", "arrowup", "arrowdown", "arrowleft",
+         "arrowright", "enter"].includes(key)) {
+        e.preventDefault();
+    }
+
+    if (!keys[key]) {
+        keys[key] = true;
+
+        if (!gameOver) {
+            if (key === "f") shootOrHit(player1, 15.5, true);
+            if (key === "shift") shootOrHit(player2, 15.5, true);
+            if (key === "q") tryGrabOrSteal(player1, player2);
+            if (key === "m") tryGrabOrSteal(player2, player1);
+        }
+    }
+});
+
+document.addEventListener("keyup", e => {
+    keys[e.key.toLowerCase()] = false;
+});
+
+function getOpponent(p) {
+    return p === player1 ? player2 : player1;
+}
+
+function tryGrabOrSteal(p, opponent) {
+    if (p.grabCooldown > 0) return;
+
+    if (ball.holder === p) {
+        ball.holder = null;
+        ball.vx = p.vx * 0.8;
+        ball.vy = p.vy * 0.8;
+        p.grabCooldown = 14;
+        return;
+    }
+
+    if (ball.holder === opponent) {
+        const distToOpp = Math.hypot(opponent.x - p.x, opponent.y - p.y);
+        if (distToOpp < 68) {
+            p.grabCooldown = 22;
+            const stealChance = opponent.stamina < 30 ? 0.80 : 0.65;
+            if (Math.random() < stealChance) {
+                ball.holder = p;
+                ball.lastTouch = p;
+                playSound("steal");
+            } else {
+                playSound("failSteal");
+            }
+        }
+        return;
+    }
+
+    const distToBall = Math.hypot(ball.x - p.x, ball.y - p.y);
+    if (distToBall < 62) {
+        ball.holder = p;
+        ball.vx = 0;
+        ball.vy = 0;
+        ball.lastTouch = p;
+        p.grabCooldown = 14;
+        playSound("grab");
+    }
+}
+
+function triggerScoreBanner(pts, scoringPlayer) {
+    banner.active = true;
+    banner.timer = banner.maxTimer;
+    banner.title = pts === 3 ? "¡TRIPLE +3!" : "¡PUNTO +2!";
+    banner.subtitle = scoringPlayer === player1 ? "JUGADOR AZUL ANOTA" : "JUGADOR ROJO ANOTA";
+    banner.color = pts === 3 ? "#fde047" : scoringPlayer.color;
+    crowdHypeTimer = 95;
+    playSound(pts === 3 ? "three" : "score");
+}
+
+function updateBanner() {
+    if (!banner.active) return;
+    banner.timer--;
+    if (banner.timer <= 0) {
+        banner.active = false;
+    }
+}
+
+function drawScoreBanner() {
+    if (!banner.active) return;
+
+    const progress = 1 - banner.timer / banner.maxTimer;
+    let scale = 1;
+    let alpha = 1;
+
+    if (progress < 0.18) {
+        const t = progress / 0.18;
+        scale = 0.45 + 0.65 * Math.sin(t * Math.PI * 0.65);
+        alpha = t;
+    } else if (progress > 0.75) {
+        const t = (progress - 0.75) / 0.25;
+        scale = 1 + 0.12 * t;
+        alpha = Math.max(0, 1 - t);
+    }
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(W / 2, H / 2);
+    ctx.scale(scale, scale);
+
+    ctx.fillStyle = "rgba(11, 19, 32, 0.9)";
+    ctx.strokeStyle = banner.color;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.roundRect(-340, -82, 680, 164, 22);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = "900 68px Arial";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = "#0b1320";
+    ctx.strokeText(banner.title, 0, -14);
+    ctx.fillStyle = banner.color;
+    ctx.fillText(banner.title, 0, -14);
+
+    ctx.font = "bold 22px Arial";
+    ctx.fillStyle = "#f8fafc";
+    ctx.fillText(banner.subtitle, 0, 42);
+
+    ctx.restore();
+}
+
+function drawCourt() {
+    const courtTop = 28;
+    const courtBottom = H - 28;
+    const courtH = courtBottom - courtTop;
+
+    ctx.fillStyle = "#c96a2b";
+    ctx.fillRect(0, courtTop, W, courtH);
+
+    for (let i = 0; i < 10; i++) {
+        ctx.fillStyle = i % 2 === 0 ? "#c96a2b" : "#d17132";
+        ctx.fillRect(i * 90, courtTop, 90, courtH);
+    }
+
+    ctx.strokeStyle = "#fff4e0";
+    ctx.lineWidth = 4;
+
+    ctx.strokeRect(8, courtTop + 4, W - 16, courtH - 8);
+
+    ctx.beginPath();
+    ctx.moveTo(W / 2, courtTop + 4);
+    ctx.lineTo(W / 2, courtBottom - 4);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(W / 2, H / 2, 68, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = "rgba(176, 82, 28, 0.55)";
+    ctx.fillRect(8, 160, 130, 180);
+    ctx.strokeRect(8, 160, 130, 180);
+
+    ctx.fillRect(W - 138, 160, 130, 180);
+    ctx.strokeRect(W - 138, 160, 130, 180);
+
+    ctx.beginPath();
+    ctx.arc(leftHoop.x, H / 2, 175, -Math.PI * 0.42, Math.PI * 0.42);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(rightHoop.x, H / 2, 175, Math.PI * 0.58, Math.PI * 1.42);
+    ctx.stroke();
+
+    drawHoop(leftHoop, "left");
+    drawHoop(rightHoop, "right");
+}
+
+function drawHoop(hoop, side) {
+    const backboardX = side === "left" ? 32 : W - 40;
+
+    ctx.fillStyle = "rgba(255, 255, 255, 0.88)";
+    ctx.fillRect(backboardX, H / 2 - 56, 8, 112);
+
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.55)";
+    ctx.lineWidth = 1.5;
+    const netStart = hoop.x;
+    const netEnd = side === "left" ? hoop.x - 18 : hoop.x + 18;
+    for (let i = -3; i <= 3; i++) {
+        const yOff = i * 12;
+        ctx.beginPath();
+        ctx.moveTo(netStart, hoop.y + yOff);
+        ctx.lineTo(netEnd, hoop.y + yOff * 0.75);
+        ctx.stroke();
+    }
+
+    ctx.strokeStyle = "#ff5500";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(hoop.x, hoop.y, 16, 0, Math.PI * 2);
+    ctx.stroke();
+}
+
+function drawPlayer(p, number) {
+    const speed = Math.hypot(p.vx, p.vy);
+    const stride = speed > 0.35 ? Math.sin(animClock * 0.32) * 5 : 0;
+    const armSwing = speed > 0.35 ? Math.cos(animClock * 0.32) * 5 : 0;
+    const holdingBall = ball.holder === p;
+
+    ctx.save();
+    ctx.translate(p.x, p.y);
+
+    if (holdingBall) {
+        ctx.strokeStyle = "#fde047";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, p.radius + 5, 0, Math.PI * 2);
+        ctx.stroke();
+    }
+
+    ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+    ctx.beginPath();
+    ctx.ellipse(0, 18, 16, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = "#1e293b";
+    ctx.lineWidth = 5;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(-6, 8);
+    ctx.lineTo(-6 + stride, 18);
+    ctx.moveTo(6, 8);
+    ctx.lineTo(6 - stride, 18);
+    ctx.stroke();
+
+    const aimX = p.targetHoop.x - p.x;
+    const aimY = p.targetHoop.y - p.y;
+    const aimLen = Math.hypot(aimX, aimY) || 1;
+    const dirX = aimX / aimLen;
+    const dirY = aimY / aimLen;
+
+    ctx.strokeStyle = "#fed7aa";
+    ctx.lineWidth = 5;
+    if (holdingBall) {
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(dirX * 18, dirY * 18);
+        ctx.stroke();
+    } else {
+        ctx.beginPath();
+        ctx.moveTo(-15, -1);
+        ctx.lineTo(-19, 6 - armSwing);
+        ctx.moveTo(15, -1);
+        ctx.lineTo(19, 6 + armSwing);
+        ctx.stroke();
+    }
+
+    ctx.fillStyle = p.color;
+    ctx.strokeStyle = p.jerseyDark;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(-14, -7, 28, 18, 7);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 12px Arial";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(number, 0, 2.5);
+
+    ctx.fillStyle = "#fed7aa";
+    ctx.strokeStyle = "#334155";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, -14, 9.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = p.jerseyDark;
+    ctx.beginPath();
+    ctx.arc(0, -16, 9.5, Math.PI * 1.05, Math.PI * 1.95);
+    ctx.fill();
+
+    const eyeDir = p.targetHoop.x > p.x ? 1 : -1;
+    ctx.fillStyle = "#0f172a";
+    ctx.beginPath();
+    ctx.arc(eyeDir * 3.5 - 1.5, -13.5, 1.5, 0, Math.PI * 2);
+    ctx.arc(eyeDir * 3.5 + 3.5, -13.5, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    const barW = 32;
+    const barH = 4;
+    const ratio = Math.max(0, p.stamina / p.maxStamina);
+    ctx.fillStyle = "rgba(15, 23, 42, 0.75)";
+    ctx.fillRect(-barW / 2, 23, barW, barH);
+    ctx.fillStyle = ratio > 0.3 ? "#4ade80" : "#f87171";
+    ctx.fillRect(-barW / 2, 23, barW * ratio, barH);
+
+    const px = dirX * (p.radius + 7);
+    const py = dirY * (p.radius + 7);
+
+    ctx.beginPath();
+    ctx.arc(px, py, 3.5, 0, Math.PI * 2);
+    ctx.fillStyle = "#fde047";
+    ctx.fill();
+
+    ctx.restore();
+}
+
+function drawBall() {
+    ctx.beginPath();
+    ctx.arc(ball.x + 3, ball.y + 4, ball.radius, 0, Math.PI * 2);
+    ctx.fillStyle = "#0005";
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+    ctx.fillStyle = "#f27d24";
+    ctx.fill();
+
+    ctx.strokeStyle = "#241912";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(ball.x - ball.radius, ball.y);
+    ctx.lineTo(ball.x + ball.radius, ball.y);
+    ctx.moveTo(ball.x, ball.y - ball.radius);
+    ctx.lineTo(ball.x, ball.y + ball.radius);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(ball.x, ball.y, ball.radius * 0.72, -0.7, 0.7);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(ball.x, ball.y, ball.radius * 0.72, Math.PI - 0.7, Math.PI + 0.7);
+    ctx.stroke();
+}
+
+function movePlayer(p, up, down, left, right, sprintKey) {
+    if (p.kickCooldown > 0) p.kickCooldown--;
+    if (p.grabCooldown > 0) p.grabCooldown--;
+
+    let ix = 0;
+    let iy = 0;
+    if (keys[up]) iy -= 1;
+    if (keys[down]) iy += 1;
+    if (keys[left]) ix -= 1;
+    if (keys[right]) ix += 1;
+
+    const moving = ix !== 0 || iy !== 0;
+    const wantsSprint = moving && Boolean(keys[sprintKey]) && p.stamina > 4;
+
+    if (wantsSprint) {
+        p.stamina = Math.max(0, p.stamina - 1.45);
+    } else {
+        p.stamina = Math.min(p.maxStamina, p.stamina + 0.65);
+    }
+
+    if (ix !== 0 && iy !== 0) {
+        const inv = 1 / Math.SQRT2;
+        ix *= inv;
+        iy *= inv;
+    }
+
+    const activeMult = wantsSprint ? p.sprintMult : 1;
+    p.vx += ix * p.accel * activeMult;
+    p.vy += iy * p.accel * activeMult;
+
+    p.vx *= p.damping;
+    p.vy *= p.damping;
+
+    const maxSpd = p.maxSpeed * activeMult;
+    const speed = Math.hypot(p.vx, p.vy);
+    if (speed > maxSpd) {
+        p.vx = (p.vx / speed) * maxSpd;
+        p.vy = (p.vy / speed) * maxSpd;
+    }
+
+    p.x += p.vx;
+    p.y += p.vy;
+
+    p.x = Math.max(p.radius + 10, Math.min(W - p.radius - 10, p.x));
+    p.y = Math.max(p.radius + 32, Math.min(H - p.radius - 32, p.y));
+}
+
+function collidePlayers() {
+    const dx = player2.x - player1.x;
+    const dy = player2.y - player1.y;
+    const dist = Math.hypot(dx, dy);
+
+    const minDist = player1.radius + player2.radius;
+
+    if (dist < minDist && dist > 0) {
+        const overlap = minDist - dist;
+        const nx = dx / dist;
+        const ny = dy / dist;
+
+        player1.x -= nx * overlap / 2;
+        player1.y -= ny * overlap / 2;
+        player2.x += nx * overlap / 2;
+        player2.y += ny * overlap / 2;
+    }
+}
+
+function collideBall(p) {
+    if (ball.holder) return;
+
+    const dx = ball.x - p.x;
+    const dy = ball.y - p.y;
+    const dist = Math.hypot(dx, dy);
+
+    const minDist = ball.radius + p.radius;
+
+    if (dist < minDist && dist > 0) {
+        const nx = dx / dist;
+        const ny = dy / dist;
+
+        ball.x = p.x + nx * minDist;
+        ball.y = p.y + ny * minDist;
+
+        ball.vx += nx * 2.2 + p.vx * 0.45;
+        ball.vy += ny * 2.2 + p.vy * 0.45;
+        ball.lastTouch = p;
+        playSound("bounce");
+    }
+}
+
+function shootOrHit(p, power, isStrong) {
+    if (p.kickCooldown > 0) return;
+
+    const isHolding = ball.holder === p;
+    const dx = ball.x - p.x;
+    const dy = ball.y - p.y;
+    const dist = Math.hypot(dx, dy);
+
+    if (isHolding || dist < 105) {
+        if (isHolding) {
+            ball.holder = null;
+        }
+
+        const toHoopX = p.targetHoop.x - ball.x;
+        const toHoopY = p.targetHoop.y - ball.y;
+        const hoopDist = Math.hypot(toHoopX, toHoopY) || 1;
+
+        const aimX = toHoopX / hoopDist + p.vx * 0.035;
+        const aimY = toHoopY / hoopDist + p.vy * 0.035;
+        const aimLen = Math.hypot(aimX, aimY) || 1;
+
+        const nx = aimX / aimLen;
+        const ny = aimY / aimLen;
+
+        const distFromHoop = Math.hypot(p.targetHoop.x - p.x, p.targetHoop.y - p.y);
+        lastShotFromThree = distFromHoop > 175;
+
+        const shotPower = isStrong ? power : power * 0.72;
+        ball.vx = nx * shotPower;
+        ball.vy = ny * shotPower;
+        ball.lastTouch = p;
+        p.kickCooldown = isStrong ? 14 : 9;
+        p.grabCooldown = 12;
+        playSound(isStrong ? "strongShoot" : "shoot");
+    }
+}
+
+function awardPoints(scoringPlayer) {
+    if (scoreCooldown > 0) return;
+    const pts = lastShotFromThree ? 3 : 2;
+
+    if (scoringPlayer === player1) {
+        score1 += pts;
+    } else if (scoringPlayer === player2) {
+        score2 += pts;
+    }
+
+    scoreCooldown = 45;
+    lastShotFromThree = false;
+    updateScore();
+    triggerScoreBanner(pts, scoringPlayer);
+    resetPositions();
+}
+
+function moveBall() {
+    if (scoreCooldown > 0) scoreCooldown--;
+
+    if (ball.holder) {
+        const h = ball.holder;
+        const aimX = h.targetHoop.x - h.x;
+        const aimY = h.targetHoop.y - h.y;
+        const aimLen = Math.hypot(aimX, aimY) || 1;
+
+        ball.x = h.x + (aimX / aimLen) * (h.radius + ball.radius * 0.55);
+        ball.y = h.y + (aimY / aimLen) * (h.radius + ball.radius * 0.55);
+        ball.vx = h.vx;
+        ball.vy = h.vy;
+        return;
+    }
+
+    ball.x += ball.vx;
+    ball.y += ball.vy;
+
+    ball.vx *= 0.986;
+    ball.vy *= 0.986;
+
+    const topLimit = 28 + ball.radius + 4;
+    const bottomLimit = H - 28 - ball.radius - 4;
+
+    if (ball.y < topLimit || ball.y > bottomLimit) {
+        if (Math.hypot(ball.vx, ball.vy) > 2.2) playSound("bounce");
+        ball.vy *= -0.86;
+        ball.y = Math.max(topLimit, Math.min(bottomLimit, ball.y));
+    }
+
+    if (ball.x < ball.radius + 8) {
+        if (Math.hypot(ball.vx, ball.vy) > 2.2) playSound("bounce");
+        ball.x = ball.radius + 8;
+        ball.vx *= -0.86;
+    }
+
+    if (ball.x > W - ball.radius - 8) {
+        if (Math.hypot(ball.vx, ball.vy) > 2.2) playSound("bounce");
+        ball.x = W - ball.radius - 8;
+        ball.vx *= -0.86;
+    }
+
+    const distLeft = Math.hypot(ball.x - leftHoop.x, ball.y - leftHoop.y);
+    if (distLeft < 25) {
+        awardPoints(player2);
+    }
+
+    const distRight = Math.hypot(ball.x - rightHoop.x, ball.y - rightHoop.y);
+    if (distRight < 25) {
+        awardPoints(player1);
+    }
+}
+
+function resetPositions() {
+    player1.x = 195;
+    player1.y = 250;
+    player1.vx = 0;
+    player1.vy = 0;
+    player1.stamina = player1.maxStamina;
+    player1.kickCooldown = 0;
+    player1.grabCooldown = 0;
+
+    player2.x = 705;
+    player2.y = 250;
+    player2.vx = 0;
+    player2.vy = 0;
+    player2.stamina = player2.maxStamina;
+    player2.kickCooldown = 0;
+    player2.grabCooldown = 0;
+
+    ball.x = 450;
+    ball.y = 250;
+    ball.vx = 0;
+    ball.vy = 0;
+    ball.lastTouch = null;
+    ball.holder = null;
+}
+
+function updateScore() {
+    document.getElementById("score1").textContent = score1;
+    document.getElementById("score2").textContent = score2;
+}
+
+function update() {
+    animClock++;
+    if (crowdHypeTimer > 0) crowdHypeTimer--;
+    updateBanner();
+
+    if (gameOver) return;
+
+    movePlayer(player1, "w", "s", "a", "d", "e");
+
+    movePlayer(
+        player2,
+        "arrowup",
+        "arrowdown",
+        "arrowleft",
+        "arrowright",
+        "k"
+    );
+
+    collidePlayers();
+
+    collideBall(player1);
+    collideBall(player2);
+
+    if (keys[" "]) {
+        shootOrHit(player1, 11.5, false);
+    }
+
+    if (keys["enter"]) {
+        shootOrHit(player2, 11.5, false);
+    }
+
+    moveBall();
+}
+
+function draw() {
+    drawCourt();
+    drawCrowd();
+
+    drawPlayer(player1, "1");
+    drawPlayer(player2, "2");
+
+    drawBall();
+    drawScoreBanner();
+
+    if (gameOver) {
+        ctx.fillStyle = "#0009";
+        ctx.fillRect(0, 0, W, H);
+
+        ctx.fillStyle = "white";
+        ctx.textAlign = "center";
+        ctx.font = "bold 42px Arial";
+        ctx.fillText("¡FIN DEL PARTIDO!", W / 2, H / 2 - 25);
+
+        ctx.font = "bold 25px Arial";
+
+        const winner = score1 > score2
+            ? "¡GANA EL JUGADOR AZUL!"
+            : score2 > score1
+            ? "¡GANA EL JUGADOR ROJO!"
+            : "¡EMPATE!";
+
+        ctx.fillText(winner, W / 2, H / 2 + 25);
+    }
+}
+
+function loop() {
+    update();
+    draw();
+    requestAnimationFrame(loop);
+}
+
+let timerId;
+
+function startTimer() {
+    clearInterval(timerId);
+
+    timerId = setInterval(() => {
+        if (!gameOver) {
+            time--;
+
+            document.getElementById("time").textContent = time;
+
+            if (time <= 0) {
+                gameOver = true;
+                clearInterval(timerId);
+                playSound("buzzer");
+            }
+        }
+    }, 1000);
+}
+
+function restart() {
+    score1 = 0;
+    score2 = 0;
+    time = 90;
+    gameOver = false;
+    scoreCooldown = 0;
+    lastShotFromThree = false;
+    banner.active = false;
+    crowdHypeTimer = 0;
+
+    document.getElementById("time").textContent = time;
+
+    updateScore();
+    resetPositions();
+    startTimer();
+}
+
+
+initCrowd();
+startTimer();
+loop();
+</script>
+ <script> "jeva.js" </script>
+</body>
+</html>
